@@ -1389,6 +1389,50 @@ describe("combo stream preflight", () => {
     if (reset.kind === "read-error") expect(reset.stage).toBe("headers-only");
   });
 
+  // #9927: a `keepalive` heartbeat is not output either. Committing on it made a target that
+  // failed before delivering anything final for the whole combo, so no other target was tried.
+  test("a JSON keepalive frame neither commits nor terminates the preflight", async () => {
+    expect(comboStreamPayloadCommitsOutput({ type: "keepalive" })).toBe(false);
+    expect(comboStreamPayloadCommitsOutput({ type: "keepalive", sequence_number: 2 })).toBe(false);
+    expect(comboStreamPayloadCommitsOutput({ type: "keepalive", output: [{ type: "message" }] })).toBe(true);
+    expect(comboStreamPayloadCommitsOutput({ type: "keepalive.unknown" })).toBe(true);
+
+    const keepalive = { type: "keepalive" };
+    const failure = {
+      type: "response.failed",
+      response: { id: "r1", status: "failed", output: [], error: { code: "server_error", message: "mock failure" } },
+    };
+    const failed = await preflightComboStreamResponse(sse(keepalive, failure), { model: "m1", provider: "a" });
+    expect(failed.kind).toBe("failed");
+    expect(failed.response.status).toBe(502);
+
+    // Output after the heartbeat still commits, and the bytes replay unchanged.
+    const committed = sse(
+      keepalive,
+      { type: "response.output_text.delta", delta: "visible" },
+      failure,
+    );
+    const expected = await committed.clone().text();
+    const accepted = await preflightComboStreamResponse(committed, { model: "m1", provider: "a" });
+    expect(accepted.kind).toBe("accepted");
+    expect(await accepted.response.text()).toBe(expected);
+
+    // A stream that ends after the heartbeat alone was not a terminal; it is accepted.
+    const keepaliveOnly = await preflightComboStreamResponse(sse(keepalive), { model: "m1", provider: "a" });
+    expect(keepaliveOnly.kind).toBe("accepted");
+
+    // A read error after the heartbeat alone reports that nothing was observed.
+    const reset = await preflightComboStreamResponse(
+      prefixThenReadError(new TextEncoder().encode(`data: ${JSON.stringify(keepalive)}\n\n`),
+        new Error("preflight-read-reset")).response,
+      { model: "m1", provider: "a" },
+      undefined,
+      { replayReadErrors: true },
+    );
+    expect(reset.kind).toBe("read-error");
+    if (reset.kind === "read-error") expect(reset.stage).toBe("headers-only");
+  });
+
   test("a response.created carrying output is not a prelude", () => {
     expect(comboStreamPayloadCommitsOutput({
       type: "response.created", response: { id: "r1", output: [] },

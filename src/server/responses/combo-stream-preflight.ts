@@ -184,6 +184,11 @@ const CODEX_METADATA_CONTROL_EVENTS = new Set([
   "codex.response.metadata",
 ]);
 
+// Provider heartbeat frames (`data: {"type":"keepalive"}`) carry no output and no terminal.
+// Committing on one made a target that failed right after it final for the whole combo (#9927).
+// Only the bare heartbeat stays replayable; any other field is unknown and still commits.
+const KEEPALIVE_EVENT_FIELDS = new Set(["type", "sequence_number"]);
+
 const TERMINAL_EVENTS = new Set([
   "response.completed",
   "response.failed",
@@ -545,6 +550,8 @@ export function comboStreamPayloadCommitsOutput(payload: unknown): boolean {
         || (snapshot.store != null && snapshot.store !== false) || snapshot.previous_response_id != null) return true;
     }
   }
+  if (type === "keepalive"
+    && Object.keys(payload as Record<string, unknown>).every(key => KEEPALIVE_EVENT_FIELDS.has(key))) return false;
   if (type === "response.output_text.delta") {
     const delta = (payload as { delta?: unknown }).delta;
     if (delta === undefined || (typeof delta === "string" && delta.length === 0)) return false;
