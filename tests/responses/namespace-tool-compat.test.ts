@@ -565,6 +565,17 @@ describe("dotted namespace restoration uses the declaration collision boundary",
     expect(restoreRoutedNamespaceCalls(conflicting, aliases).value).toEqual(conflicting);
   });
   test.each([
+    ["omitted", undefined],
+    ["null", null],
+  ])("restores the dotted spelling when upstream returns the namespace %s", (_label, namespace) => {
+    // vLLM echoes the flattened wire name with an explicit null namespace; that
+    // says nothing about the tool, so it restores like an omitted field.
+    const { aliases } = rewriteRoutedNamespaceToolsForUpstream({ tools: [ping], tool_choice: { type: "function", namespace: "mcp", name: "ping" } });
+    const call = { type: "function_call", name: "mcp.ping", arguments: "{}", ...(namespace === undefined ? {} : { namespace }) };
+    expect(restoreRoutedNamespaceCalls(call, aliases).value)
+      .toEqual({ type: "function_call", name: "ping", namespace: "mcp", arguments: "{}" });
+  });
+  test.each([
     { type: "function", name: "mcp.ping", parameters: {} },
     { type: "namespace", name: "functions", tools: [{ type: "function", name: "mcp.ping", parameters: {} }] },
   ])("a bare canonical declaration prevents dotted shadowing in either order", collision => {
