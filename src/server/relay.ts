@@ -1161,6 +1161,91 @@ export function relaySseWithHeartbeat(
 }
 
 /**
+ * Pass an SSE byte stream through, writing a comment frame whenever the source has been silent
+ * for `idleMs`. SSE parsers ignore comments, so an idle-sensitive client's read timeout is
+ * re-armed without showing it a fake model event. The idle clock resets on every source chunk
+ * and the frame is skipped while the client still has queued bytes to read, so a slow consumer
+ * never accumulates keepalives. The timer is cleared when the source ends, errors or the client
+ * cancels.
+ */
+export function relaySseWithWireSilenceKeepalive(
+  body: ReadableStream<Uint8Array>,
+  options: {
+    idleMs?: number;
+    /** Bytes of the silence frame; defaults to `: opencodex keepalive\n\n`. */
+    comment?: Uint8Array;
+    /** Test seam for the idle timer. Production omits it and uses the global timers. */
+    timers?: {
+      setTimeout: (handler: () => void, ms: number) => unknown;
+      clearTimeout: (id: unknown) => void;
+    };
+  } = {},
+): ReadableStream<Uint8Array> {
+  const idleMs = options.idleMs ?? 15_000;
+  const comment = options.comment ?? new TextEncoder().encode(": opencodex keepalive\n\n");
+  const setTimer = options.timers?.setTimeout ?? ((handler: () => void, ms: number) => setTimeout(handler, ms));
+  const clearTimer = options.timers?.clearTimeout ?? ((id: unknown) => clearTimeout(id as ReturnType<typeof setTimeout>));
+  const reader = body.getReader();
+  let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
+  let timer: unknown;
+  let closed = false;
+  const clear = () => {
+    if (timer === undefined) return;
+    clearTimer(timer);
+    timer = undefined;
+  };
+  const arm = () => {
+    clear();
+    if (closed || idleMs <= 0) return;
+    timer = setTimer(() => {
+      timer = undefined;
+      if (closed || !controller) return;
+      // A queued frame is already bytes the client can read; do not pile keepalives behind it.
+      if (controller.desiredSize !== null && controller.desiredSize <= 0) {
+        arm();
+        return;
+      }
+      try {
+        controller.enqueue(comment);
+      } catch {
+        closed = true;
+        return;
+      }
+      arm();
+    }, idleMs);
+  };
+  return new ReadableStream<Uint8Array>({
+    start(streamController) {
+      controller = streamController;
+      arm();
+    },
+    async pull(streamController) {
+      try {
+        const { done, value } = await reader.read();
+        if (closed) return;
+        if (done) {
+          closed = true;
+          clear();
+          streamController.close();
+          return;
+        }
+        arm();
+        streamController.enqueue(value);
+      } catch (error) {
+        closed = true;
+        clear();
+        try { streamController.error(error); } catch { /* already torn down */ }
+      }
+    },
+    cancel(reason) {
+      closed = true;
+      clear();
+      return reader.cancel(reason).then(() => undefined, () => undefined);
+    },
+  });
+}
+
+/**
  * Background-consume an SSE stream purely for terminal-outcome inspection (quota tracking).
  * Does not produce output; safe to ignore errors (the client-facing stream is separate).
  */

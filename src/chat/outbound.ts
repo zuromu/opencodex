@@ -33,6 +33,7 @@ import { redactSecretString } from "../lib/redact";
 import { normalizedClientExtraContent } from "../responses/provider-opaque-metadata";
 import { truncationReasonFor } from "../responses/truncated-stop-reason";
 import { createSseBlockBuffer, sseDataPayload } from "../server/sse-payload-rewrite";
+import { relaySseWithWireSilenceKeepalive } from "../server/relay";
 import { reasoningDetailEntriesForItem } from "./reasoning-details";
 
 function isRec(v: unknown): v is Rec {
@@ -348,6 +349,8 @@ export function responsesSseToChatCompletionsSse(
     translatorBudget: TranslatorBudget; failureVerdictSink?: FailureVerdictSink; proxyErrorContext?: object;
     /** The client set `stream_options.include_usage`: a failed terminal's usage precedes its error frame. */
     includeUsage?: boolean;
+    /** Idle window before a keepalive comment reaches the client; 0 disables it. */
+    wireSilenceMs?: number;
   },
 ): ReadableStream<Uint8Array> {
   const translatorBudget = opts.translatorBudget;
@@ -933,7 +936,7 @@ export function responsesSseToChatCompletionsSse(
         }
       };
 
-  return new ReadableStream<Uint8Array>({
+  return relaySseWithWireSilenceKeepalive(new ReadableStream<Uint8Array>({
     start(streamController) {
       controller = streamController;
       // Default HWM=1: one Responses event is translated atomically, then upstream
@@ -957,7 +960,7 @@ export function responsesSseToChatCompletionsSse(
       }
       return sseIterator?.return(undefined).then(() => undefined, () => undefined) ?? Promise.resolve(undefined);
     },
-  });
+  }), { idleMs: opts.wireSilenceMs ?? 15_000 });
 }
 
 /** Non-streaming: /v1/responses JSON -> Chat Completions message JSON. */

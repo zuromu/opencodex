@@ -541,3 +541,44 @@ describe("direct Chat encoder stream lifecycle", () => {
     expect(firstOutputs).toBe(1);
   });
 });
+
+describe("Chat converter wire-silence keepalive", () => {
+  test("an idle upstream is answered with an SSE comment instead of letting the client time out", async () => {
+    const encoder = new TextEncoder();
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const upstream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(`event: response.created\ndata: ${JSON.stringify({ type: "response.created", response: {} })}\n\n`));
+        void gate.then(() => {
+          controller.enqueue(encoder.encode(`event: response.output_text.delta\ndata: ${JSON.stringify({ type: "response.output_text.delta", delta: "hi" })}\n\n`));
+          controller.enqueue(encoder.encode(`event: response.completed\ndata: ${JSON.stringify({ type: "response.completed", response: { status: "completed", usage: { input_tokens: 1, output_tokens: 1 } } })}\n\n`));
+          controller.close();
+        });
+      },
+    });
+    const translatorBudget = createTestTranslatorBudget();
+    const reader = responsesSseToChatCompletionsSse(upstream, "client-model", { translatorBudget, wireSilenceMs: 10 }).getReader();
+    const decoder = new TextDecoder();
+    try {
+      expect(decoder.decode((await reader.read()).value)).toContain('"role":"assistant"');
+      // Upstream is parked on the gate: no bytes have crossed the wire for the idle window.
+      // The deadline turns the missing keepalive into a failure instead of a hanging read.
+      const keepalive = await Promise.race([
+        reader.read(),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error("no keepalive during upstream silence")), 2_000)),
+      ]);
+      expect(decoder.decode(keepalive.value)).toBe(": opencodex keepalive\n\n");
+    } finally {
+      release();
+    }
+    let rest = "";
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      rest += decoder.decode(value);
+    }
+    expect(rest).toContain('"content":"hi"');
+    expect(rest).toContain("data: [DONE]");
+  });
+});

@@ -11,6 +11,7 @@ import {
   createSseTerminalOutputBoundary,
   doneFrame,
   MAX_TAIL_ERROR_MESSAGE_CHARS,
+  relaySseWithWireSilenceKeepalive,
 } from "../../src/server/relay";
 import { relaySseEagerBounded, type EagerRelayHooks } from "../../src/server/relay-eager";
 import { createTranslatorBudget } from "../../src/lib/translator-budget";
@@ -1845,4 +1846,60 @@ test("the eager rewrite stage keeps the boundary's per-chunk frame cap", async (
   expect(rewritten).toBe(unrewritten);
   expect(failedPayload(rewritten).response.error.code).toBe("upstream_reset");
   expect(rewritten).toContain("4096 frame limit");
+});
+
+describe("relaySseWithWireSilenceKeepalive", () => {
+  function fakeClock() {
+    let next = 0;
+    const pending = new Map<number, () => void>();
+    return {
+      timers: {
+        setTimeout: (handler: () => void) => { pending.set(++next, handler); return next; },
+        clearTimeout: (id: unknown) => { pending.delete(id as number); },
+      },
+      fire() { const due = [...pending.values()]; pending.clear(); for (const handler of due) handler(); },
+      pending: () => pending.size,
+    };
+  }
+  const decode = (value: Uint8Array | undefined) => new TextDecoder().decode(value);
+
+  test("a silent source gets a comment and every chunk re-arms the idle clock", async () => {
+    const clock = fakeClock();
+    let releaseFirst!: () => void;
+    const first = new Promise<void>(resolve => { releaseFirst = resolve; });
+    let releaseSecond!: () => void;
+    const second = new Promise<void>(resolve => { releaseSecond = resolve; });
+    const source = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        await first;
+        controller.enqueue(enc.encode("data: one\n\n"));
+        await second;
+        controller.enqueue(enc.encode("data: two\n\n"));
+        controller.close();
+      },
+    });
+    const reader = relaySseWithWireSilenceKeepalive(source, { idleMs: 1_000, timers: clock.timers }).getReader();
+    const pendingRead = reader.read();
+    await Bun.sleep(1);
+    clock.fire();
+    expect(decode((await pendingRead).value)).toBe(": opencodex keepalive\n\n");
+    releaseFirst();
+    expect(decode((await reader.read()).value)).toBe("data: one\n\n");
+    const silentRead = reader.read();
+    await Bun.sleep(1);
+    clock.fire();
+    expect(decode((await silentRead).value)).toBe(": opencodex keepalive\n\n");
+    releaseSecond();
+    expect(decode((await reader.read()).value)).toBe("data: two\n\n");
+    expect((await reader.read()).done).toBe(true);
+    expect(clock.pending()).toBe(0);
+  });
+
+  test("cancel clears the idle timer", async () => {
+    const clock = fakeClock();
+    const source = new ReadableStream<Uint8Array>({ pull: () => new Promise<void>(() => {}) });
+    const reader = relaySseWithWireSilenceKeepalive(source, { idleMs: 1_000, timers: clock.timers }).getReader();
+    await reader.cancel();
+    expect(clock.pending()).toBe(0);
+  });
 });
