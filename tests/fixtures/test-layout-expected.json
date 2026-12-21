@@ -6,6 +6,7 @@
   "link-codex-routing-home.test.ts": "server",
   "cli-link-override.test.ts": "cli",
   "abort-idle-deadline.test.ts": "lib",
+  "idle-keepalive.test.ts": "lib",
   "acl-error-classification.test.ts": "lib",
   "adapter-event-oauth-failover.test.ts": "oauth",
   "advisor-adaptive.test.ts": "advisor",

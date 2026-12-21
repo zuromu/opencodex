@@ -15,6 +15,7 @@ import { legacyFailureVerdict, legacyStreamErrorStatus as streamErrorStatus, typ
 type Rec = Record<string, unknown>;
 
 import { decodeServerSentEvents } from "../lib/sse-decoder";
+import { withIdleKeepalive, type IdleKeepaliveTimers } from "../lib/idle-keepalive";
 import {
   isTranslatorBudgetExceededError,
   type TranslatorBudget,
@@ -348,6 +349,13 @@ export function responsesSseToChatCompletionsSse(
     translatorBudget: TranslatorBudget; failureVerdictSink?: FailureVerdictSink; proxyErrorContext?: object;
     /** The client set `stream_options.include_usage`: a failed terminal's usage precedes its error frame. */
     includeUsage?: boolean;
+    /**
+     * Wire-silence keepalive interval in ms (0 disables). While the client waits and no
+     * frame reaches the wire, one `: opencodex heartbeat` comment is sent per interval.
+     */
+    heartbeatMs?: number;
+    /** Test seam for the keepalive timer. */
+    timers?: IdleKeepaliveTimers;
   },
 ): ReadableStream<Uint8Array> {
   const translatorBudget = opts.translatorBudget;
@@ -933,7 +941,7 @@ export function responsesSseToChatCompletionsSse(
         }
       };
 
-  return new ReadableStream<Uint8Array>({
+  return withIdleKeepalive(new ReadableStream<Uint8Array>({
     start(streamController) {
       controller = streamController;
       // Default HWM=1: one Responses event is translated atomically, then upstream
@@ -957,6 +965,10 @@ export function responsesSseToChatCompletionsSse(
       }
       return sseIterator?.return(undefined).then(() => undefined, () => undefined) ?? Promise.resolve(undefined);
     },
+  }), {
+    idleMs: opts.heartbeatMs ?? 15_000,
+    frame: encoder.encode(": opencodex heartbeat\n\n"),
+    ...(opts.timers ? { timers: opts.timers } : {}),
   });
 }
 

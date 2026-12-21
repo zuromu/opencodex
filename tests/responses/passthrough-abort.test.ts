@@ -86,7 +86,7 @@ describe("passthrough relayWithAbort (RC2, passthrough path)", () => {
     expect(sseBranch).toContain("const repairConfig = route.provider.responsesItemIdRepair;");
     expect(sseBranch).toContain('const githubCopilotRepairEnabled = route.providerName === "github-copilot";');
     expect(sseBranch).toContain("const needsClientRewrite = clientBlockRewrite !== undefined;");
-    expect(sseBranch).toContain("new Response(eagerBody");
+    expect(sseBranch).toContain("new Response(withSseWireKeepalive(eagerBody)");
     expect(sseBranch).toContain("const rewrittenBody = clientBlockRewrite !== undefined");
     expect(sseBranch).toContain("isCodexWsUpstreamResponse(upstreamResponse)");
     expect(sseBranch).toContain("forceCodexWsEagerRelay || eagerPath?.useEagerRelay || win32EagerRewrite");
@@ -100,7 +100,10 @@ describe("passthrough relayWithAbort (RC2, passthrough path)", () => {
     expect(sseBranch).toMatch(
       /relaySseWithFailedTail\(\s*rewrittenBody,\s*upstream,\s*reason\s*=>\s*\{\s*responseEffects\.responseCompletionCancelled\s*=\s*true;\s*clientGone\.abort\(reason\);\s*\},\s*\{\s*upstreamError:\s*logCtx\.upstreamError,\s*terminalBoundary:\s*codexSafetyBufferingOptions,\s*maskCredential:\s*synthesizedCopyMask,\s*redactForwardedEvidence:\s*forwardedEvidenceRedaction,\s*onSyntheticTail:\s*\(payload,\s*verdict\)\s*=>\s*noteRelaySyntheticTail\(logCtx,\s*payload,\s*verdict\)\s*\},\s*\)/,
     );
-    expect(sseBranch).toContain("new Response(clientBody");
+    expect(sseBranch).toContain("new Response(withSseWireKeepalive(clientBody)");
+    // Wire silence between upstream frames must not outlast a client's idle timeout:
+    // both client-facing SSE bodies carry the demand-gated keepalive relay.
+    expect(coreSource).toContain("withIdleKeepalive(body, { idleMs: SSE_WIRE_KEEPALIVE_MS, frame: SSE_WIRE_KEEPALIVE_FRAME })");
     expect(sseBranch).toContain("markNativePassthroughSseResponse");
     // #314/phase 100 two-platform contract: the delivery owner delegates to the
     // selector, whose darwin branch admits only explicit config-eager decisions.

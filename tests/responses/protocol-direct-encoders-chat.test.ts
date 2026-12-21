@@ -541,3 +541,59 @@ describe("direct Chat encoder stream lifecycle", () => {
     expect(firstOutputs).toBe(1);
   });
 });
+
+describe("responsesSseToChatCompletionsSse wire-silence keepalive", () => {
+  test("a silent upstream between frames gets an SSE comment, and the terminal still closes cleanly", async () => {
+    const ticks: Array<() => void> = [];
+    const timers = {
+      setTimeout: (handler: () => void) => { ticks.push(handler); return ticks.length - 1; },
+      clearTimeout: () => {},
+    };
+    const encoder = new TextEncoder();
+    const frame = (event: string, data: Record<string, unknown>) =>
+      encoder.encode(`event: ${event}\ndata: ${JSON.stringify({ type: event, ...data })}\n\n`);
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let step = 0;
+    const upstream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(frame("response.created", { response: { id: "resp_1" } }));
+      },
+      async pull(controller) {
+        if (step++ === 0) {
+          await gate;
+          controller.enqueue(frame("response.output_text.delta", { delta: "hi" }));
+        } else {
+          controller.enqueue(frame("response.completed", { response: { id: "resp_1" } }));
+          controller.close();
+        }
+      },
+    });
+    const stream = responsesSseToChatCompletionsSse(upstream, "client-model", {
+      translatorBudget: createTestTranslatorBudget(),
+      heartbeatMs: 1_000,
+      timers,
+    });
+    const reader = stream.getReader();
+    const decoder = new TextDecoder();
+    const readText = async () => {
+      const { done, value } = await reader.read();
+      return done ? null : decoder.decode(value);
+    };
+
+    expect(await readText()).toContain('"role":"assistant"');
+
+    // The translator is parked on the silent upstream, so one timer is armed.
+    const pending = readText();
+    expect(ticks).toHaveLength(2);
+    ticks[1]!();
+    expect(await pending).toBe(": opencodex heartbeat\n\n");
+
+    release();
+    expect(await readText()).toContain('"content":"hi"');
+    const terminal = await readText();
+    expect(terminal).toContain('"finish_reason":"stop"');
+    expect(await readText()).toBe("data: [DONE]\n\n");
+    expect(await readText()).toBeNull();
+  });
+});

@@ -40,6 +40,7 @@ import { type NativeTerminalReplayHttpEdits, projectNativeTerminalReplayVeto } f
 import { markProjectedNativeTerminalResponse, projectResponsesUpstreamRefusal, rewriteNonRetryableFailurePayload, sanitizeNonReplayableUpstreamError } from "./non-replayable-error";
 import { sliceChunks, teeWithBoundedInspection } from "../inspection-tee";
 import { markPacedStream } from "../../lib/paced-stream";
+import { withIdleKeepalive } from "../../lib/idle-keepalive";
 import { LINK_PACED_SLICE_BYTES, linkTurnPacesReads } from "../link-turn";
 import {
   codexForwardTerminalOutcomeRecorder,
@@ -198,6 +199,14 @@ import {
 import { bufferedResetSelectionStartedAt } from "./passthrough-completion";
 
 const PLAINTEXT_V2_SSE_PREFIX_LIMIT = 4096;
+
+/** Wire-silence keepalive for the client-facing passthrough SSE bodies. */
+const SSE_WIRE_KEEPALIVE_MS = 15_000;
+const SSE_WIRE_KEEPALIVE_FRAME = new TextEncoder().encode(": opencodex keepalive\n\n");
+
+function withSseWireKeepalive(body: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> {
+  return withIdleKeepalive(body, { idleMs: SSE_WIRE_KEEPALIVE_MS, frame: SSE_WIRE_KEEPALIVE_FRAME });
+}
 
 /** Replay retained SSE in small views so the rewrite decoder never receives one 32 MiB chunk. */
 function replayBufferedSse(bytes: Uint8Array): ReadableStream<Uint8Array> {
@@ -1429,7 +1438,7 @@ export async function deliverPassthroughResponse(
         // client rewrites inline rather than via the tee()+JS-pull chain.
         if (!headers.has("content-type")) headers.set("content-type", "text/event-stream");
         return markEagerRelaySseResponse(
-          markNativePassthroughSseResponse(new Response(eagerBody, {
+          markNativePassthroughSseResponse(new Response(withSseWireKeepalive(eagerBody), {
             status: upstreamResponse.status,
             headers,
           })),
@@ -1517,7 +1526,7 @@ export async function deliverPassthroughResponse(
         { upstreamError: logCtx.upstreamError, terminalBoundary: codexSafetyBufferingOptions, maskCredential: synthesizedCopyMask, redactForwardedEvidence: forwardedEvidenceRedaction,
           onSyntheticTail: (payload, verdict) => noteRelaySyntheticTail(logCtx, payload, verdict) },
       );
-      return markNativePassthroughSseResponse(new Response(clientBody, {
+      return markNativePassthroughSseResponse(new Response(withSseWireKeepalive(clientBody), {
         status: upstreamResponse.status,
         headers,
       }));
