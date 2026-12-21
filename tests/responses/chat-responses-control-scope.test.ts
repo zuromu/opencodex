@@ -44,13 +44,15 @@ describe("F2 the ingress no longer strips caller controls", () => {
 });
 
 describe("F2 canonical-backend sanitization at the final target", () => {
-  test("removes exactly the four controls the canonical backend rejects", () => {
+  test("removes exactly the six controls the canonical backend rejects", () => {
     const out = stripCanonicalForwardSamplingParams({
       model: "gpt-5.6",
       temperature: 0.2,
       top_p: 0.8,
       stop: ["END"],
       user: "u-1",
+      presence_penalty: 0.5,
+      frequency_penalty: 0.25,
       max_output_tokens: 123,
     }) as Record<string, unknown>;
 
@@ -58,6 +60,8 @@ describe("F2 canonical-backend sanitization at the final target", () => {
     expect(out.top_p).toBeUndefined();
     expect(out.stop).toBeUndefined();
     expect(out.user).toBeUndefined();
+    expect(out.presence_penalty).toBeUndefined();
+    expect(out.frequency_penalty).toBeUndefined();
     // max_output_tokens is owned by the separate forward-wide sanitizer, not this one.
     expect(out.max_output_tokens).toBe(123);
     expect(out.model).toBe("gpt-5.6");
