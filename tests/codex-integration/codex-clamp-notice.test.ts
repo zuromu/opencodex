@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { codexRuntimeClampStatePath, persistEffortClamp, type EffortClampDiagnostic } from "../../src/codex/runtime";
-import { clampCatalogModelsToCodexSupport, codexSupportedReasoningEfforts, supportedCodexReasoningEffortsFromObservedCatalog } from "../../src/codex/catalog/effort";
+import { clampCatalogModelsToCodexSupport, clampCatalogModelsToObservedCodexSupport, codexSupportedReasoningEfforts, supportedCodexReasoningEffortsFromObservedCatalog } from "../../src/codex/catalog/effort";
 import { assessClientCatalogCompatibility } from "../../src/client/catalog-compatibility";
 import { resetBundledCatalogCacheForTests } from "../../src/codex/catalog/bundled";
 import { resetCodexRuntimeResolveCacheForTests } from "../../src/codex/runtime";
@@ -127,4 +127,70 @@ test("client compatibility and multi-candidate probes handle persistent evidence
   });
   expect(multi?.has("medium")).toBe(true);
   expect(multi?.has("persistent")).toBe(false);
+});
+
+function customEffortObserved() {
+  return { models: [{
+    slug: "gpt-5.5",
+    base_instructions: "fixture",
+    supported_reasoning_levels: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]
+      .map(effort => ({ effort })),
+  }] };
+}
+
+test("Codex 0.138+ keeps provider-declared custom efforts and their defaults", () => {
+  const rows = [
+    { slug: "gpt-6.4", supported_reasoning_levels: [{ effort: "low" }, { effort: "high" }, { effort: "future" }],
+      default_reasoning_level: "future" },
+    { slug: "vendor/nova", supported_reasoning_levels: [{ effort: "low" }, { effort: "medium" }, { effort: "high" }, { effort: "future" }],
+      default_reasoning_level: "high" },
+    { slug: "vendor/only", supported_reasoning_levels: [{ effort: "future" }], default_reasoning_level: "future" },
+  ];
+
+  const supported = supportedCodexReasoningEffortsFromObservedCatalog(customEffortObserved(), "0.179.0");
+  const clamp = clampCatalogModelsToObservedCodexSupport(rows, supported);
+
+  expect(clamp).toEqual({ removedEfforts: [], affectedModels: [] });
+  expect(rows.map(row => row.supported_reasoning_levels.map(level => level.effort))).toEqual([
+    ["low", "high", "future"],
+    ["low", "medium", "high", "future"],
+    ["future"],
+  ]);
+  expect(rows.map(row => row.default_reasoning_level)).toEqual(["future", "high", "future"]);
+});
+
+test("Codex before 0.138 still removes unlisted custom efforts", () => {
+  const row = { slug: "vendor/legacy", supported_reasoning_levels: [{ effort: "low" }, { effort: "future" }],
+    default_reasoning_level: "future" };
+
+  const supported = supportedCodexReasoningEffortsFromObservedCatalog(customEffortObserved(), "0.137.0");
+  const clamp = clampCatalogModelsToObservedCodexSupport([row], supported);
+
+  expect(clamp.removedEfforts).toEqual(["future"]);
+  expect(row.supported_reasoning_levels.map(level => level.effort)).toEqual(["low"]);
+  expect(row.default_reasoning_level).toBe("low");
+});
+
+test("Persistent stays gated below Codex 0.177 even though custom efforts are accepted", () => {
+  const row = { slug: "gpt-6.3-astra", supported_reasoning_levels: [{ effort: "medium" }, { effort: "persistent" }],
+    default_reasoning_level: "persistent" };
+
+  const supported = supportedCodexReasoningEffortsFromObservedCatalog(
+    { models: [{ slug: "gpt-6.2-sol", supported_reasoning_levels: [{ effort: "medium" }] }] },
+    "0.176.0",
+  );
+  clampCatalogModelsToObservedCodexSupport([row], supported);
+
+  expect(row.supported_reasoning_levels.map(level => level.effort)).toEqual(["medium"]);
+  expect(row.default_reasoning_level).toBe("medium");
+});
+
+test("client compatibility accepts custom efforts only on Codex 0.138+", () => {
+  const catalog = JSON.stringify({ models: [{ slug: "vendor/custom", supported_reasoning_levels: [{ effort: "future" }] }] });
+  expect(assessClientCatalogCompatibility(catalog, {
+    supportedEfforts: () => supportedCodexReasoningEffortsFromObservedCatalog(customEffortObserved(), "0.179.0"),
+  }).kind).toBe("compatible");
+  expect(assessClientCatalogCompatibility(catalog, {
+    supportedEfforts: () => supportedCodexReasoningEffortsFromObservedCatalog(customEffortObserved(), "0.137.0"),
+  })).toMatchObject({ kind: "incompatible", unsupportedEfforts: ["future"] });
 });

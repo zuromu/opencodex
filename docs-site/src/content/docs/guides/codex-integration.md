@@ -81,6 +81,8 @@ listing and caller-owned requests do not open native credentials to refresh that
 
 `ocx sync` removes reasoning efforts unsupported by the selected Codex runtime from the catalog. It reports a clamp when its runtime identity, removed efforts or affected models change; unchanged syncs preserve the diagnostic timestamp and do not repeat that notice. This compatibility projection does not require running `ocx doctor`. If a clamp clears and later returns, it is reported again.
 
+Starting with Codex CLI 0.138.0, which parses custom effort names, a provider-declared reasoning level outside Codex's bundled list is kept with its default instead of being clamped; `persistent` still follows its own 0.177.0 gate below, and the `none`/`minimal` sentinels stay governed by the model's toggle projection.
+
 When OpenCodex detects Codex CLI 0.177.0 or later, sync keeps `persistent` on native models that offer it, such as GPT-6.3 Astra, even if `codex debug models --bundled` omits the model. If the CLI version is unknown, OpenCodex uses the bundled effort list when available. Select Persistent in Codex or set `model_reasoning_effort = "persistent"` for a supporting model.
 
 If an earlier sync removed Persistent from GPT-6.3 Astra, select a Codex runtime that supports it (including Codex CLI 0.177.0 or later) and run `ocx sync` again. OpenCodex restores the option when the native model has valid Persistent instructions and a time budget, and the other reasoning levels match the shipped model. Restart Codex Desktop if it still shows the old list. Your default reasoning level stays the same.

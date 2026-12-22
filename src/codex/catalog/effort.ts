@@ -11,7 +11,7 @@ import { buildModelsRequest, resolveModelsAuthToken } from "../../oauth";
 import type { OcxConfig, OcxProviderConfig } from "../../types";
 import { exportDefaultReasoningEffort, exportReasoningEfforts } from "../../clients/config-export/reasoning-metadata";
 import { modelInList } from "../../types";
-import { CODEX_REASONING_LEVELS, codexEffortRank, configuredReasoningEfforts, modelRecordValue, sanitizeCodexReasoningEfforts, type CodexReasoningLevel } from "../../reasoning-effort";
+import { CODEX_REASONING_LEVELS, codexEffortRank, configuredReasoningEfforts, modelRecordValue, PERSISTENT_REASONING_EFFORT, sanitizeCodexReasoningEfforts, type CodexReasoningLevel } from "../../reasoning-effort";
 import { getModelMetadata, getModelMetadataCaseInsensitive, listModelMetadata, resolveMetadataProvider } from "../../generated/model-metadata";
 import { enrichProviderFromRegistry, shouldCaseFoldMetadataModelId } from "../../providers/derive";
 import { getProviderRegistryEntry } from "../../providers/registry";
@@ -46,6 +46,7 @@ import { loadBundledCatalogObservation } from "./bundled";
 import type { BundledCatalogDeps, ReadonlyRawCatalog } from "./bundled";
 import {
   codexVersionSupportsPersistent,
+  codexVersionSupportsCustomReasoningEfforts,
   formatClampLogLines,
   formatRuntimeLogLine,
   displayCodexRuntimePath,
@@ -432,6 +433,23 @@ export function ensureUltraReasoningLevel(entry: RawEntry): void {
   entry.supported_reasoning_levels = levels;
 }
 
+/**
+ * Marker in an observed effort set meaning the runtime accepts any custom effort string.
+ * Codex 0.138+ parses `ReasoningEffort::Custom`, so a level absent from its bundled catalog is
+ * not evidence of rejection. Persistent stays exact: it also needs its model_messages contract
+ * and keeps its own 0.177 version gate.
+ */
+export const CUSTOM_CODEX_EFFORT = "*";
+
+function observedEffortAccepted(supported: ReadonlySet<string>, effort: string): boolean {
+  if (supported.has(effort)) return true;
+  if (!supported.has(CUSTOM_CODEX_EFFORT)) return false;
+  // `none`/`minimal` are parser sentinels, not strength rungs: the toggle projection owns
+  // whether they are advertised, so the custom-effort wildcard does not keep them alive.
+  if (effort === "none" || effort === "minimal") return false;
+  return effort !== PERSISTENT_REASONING_EFFORT;
+}
+
 /** Derive the installed Codex effort vocabulary from the observed bundle and its runtime. */
 export function supportedCodexReasoningEffortsFromObservedCatalog(
   catalog: ReadonlyRawCatalog | null,
@@ -450,6 +468,7 @@ export function supportedCodexReasoningEffortsFromObservedCatalog(
   }
   if (!efforts.size) return null;
   if (codexVersionSupportsPersistent(version)) efforts.add("persistent");
+  if (codexVersionSupportsCustomReasoningEfforts(version)) efforts.add(CUSTOM_CODEX_EFFORT);
   return efforts;
 }
 
@@ -487,7 +506,7 @@ export function clampEntryToCodexSupportedEfforts(
     // more than it buys. Hub admission is a different question and stays fail-closed in
     // `catalogEffortCompatibility` below.
     const kept = levels.filter(level => typeof level?.effort === "string"
-      && (supported.has(level.effort) || UNCLAMPABLE_REASONING_EFFORTS.has(level.effort)));
+      && (observedEffortAccepted(supported, level.effort) || UNCLAMPABLE_REASONING_EFFORTS.has(level.effort)));
     repairPersistentLevel(entry, supported, kept);
     if (requiresExactReserveEfforts(entry) || entry.opencodex_acp_thought_levels === true) {
       entry.supported_reasoning_levels = kept;
@@ -517,7 +536,7 @@ export function clampEntryToCodexSupportedEfforts(
   // An exempt default survives only when the surviving ladder actually advertises it;
   // otherwise the row would name a default the client cannot select (review: PR #4257).
   if (typeof currentDefault === "string"
-    && !supported.has(currentDefault)) {
+    && !observedEffortAccepted(supported, currentDefault)) {
     const exemptAndAdvertised = UNCLAMPABLE_REASONING_EFFORTS.has(currentDefault)
       && surviving.includes(currentDefault);
     if (!exemptAndAdvertised) {
@@ -560,7 +579,7 @@ export function catalogEffortCompatibility(
   const unsupported = new Set<string>();
   const affected: string[] = [];
   for (const entry of models) {
-    const accepts = (effort: string): boolean => supported.has(effort)
+    const accepts = (effort: string): boolean => observedEffortAccepted(supported, effort)
       || CODEX_PARSER_SENTINEL_EFFORTS.has(effort);
     const rejected = catalogEntryEfforts(entry).filter(effort => !accepts(effort));
     const fallback = typeof entry.default_reasoning_level === "string"

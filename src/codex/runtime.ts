@@ -366,6 +366,14 @@ export function codexVersionSupportsPersistent(version: string | null): boolean 
   return compareCodexVersions(version, "0.177.0") >= 0;
 }
 
+/**
+ * Codex parses arbitrary custom reasoning efforts from 0.138 (`ReasoningEffort::Custom`), so its
+ * bundled catalog is no longer the complete list of accepted values.
+ */
+export function codexVersionSupportsCustomReasoningEfforts(version: string | null): boolean {
+  return compareCodexVersions(version, "0.138.0") >= 0;
+}
+
 /** Parse already-observed runtime-selection bytes without consulting the filesystem. */
 export function parsePersistedCodexRuntime(
   bytes: string | Uint8Array,
