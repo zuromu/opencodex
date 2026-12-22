@@ -92,6 +92,34 @@ test.each([
   expect(other.supported_reasoning_levels).toEqual([{ effort: "medium" }]);
 });
 
+test.each([
+  ["0.137.0", ["low"], "low"],
+  ["0.138.0", ["low", "future"], "future"],
+] as const)("Codex %s decides whether a provider's custom effort survives the catalog clamp", (version, efforts, defaultEffort) => {
+  const models = [{ slug: "fixture/custom", default_reasoning_level: "future",
+    supported_reasoning_levels: [{ effort: "low" }, { effort: "future" }] }];
+  clampCatalogModelsToCodexSupport(models, {
+    observedCatalog: { models: [{ slug: "gpt-5.5", base_instructions: "fixture",
+      supported_reasoning_levels: [{ effort: "low" }] }] },
+    observedVersion: version,
+    commandCandidates: () => [],
+  });
+  expect(models[0].supported_reasoning_levels.map(level => level.effort)).toEqual(efforts);
+  expect(models[0].default_reasoning_level).toBe(defaultEffort);
+});
+
+test("custom effort support does not keep persistent before Codex 0.177", () => {
+  const row = { slug: "fixture/custom", default_reasoning_level: "medium",
+    supported_reasoning_levels: [{ effort: "medium" }, { effort: "persistent" }, { effort: "future" }] };
+  clampCatalogModelsToCodexSupport([row], {
+    observedCatalog: { models: [{ slug: "gpt-5.5", base_instructions: "fixture",
+      supported_reasoning_levels: [{ effort: "medium" }] }] },
+    observedVersion: "0.140.0",
+    commandCandidates: () => [],
+  });
+  expect(row.supported_reasoning_levels.map(level => level.effort)).toEqual(["medium", "future"]);
+});
+
 test("client compatibility and multi-candidate probes handle persistent evidence boundaries", () => {
   const other = { slug: "gpt-6.2-sol", base_instructions: "fixture", supported_reasoning_levels: [{ effort: "medium" }] };
   const astraCatalog = JSON.stringify({

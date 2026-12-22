@@ -75,7 +75,7 @@ import {
   supportedCodexReasoningEffortsFromObservedCatalog,
 } from "./catalog/effort";
 import { suppressedSyntheticMaxCatalogSlugs } from "./catalog/model-hints";
-import { codexRuntimeStatePath, peekCodexRuntimeProcessCache } from "./runtime";
+import { codexRuntimeStatePath, codexVersionAcceptsCustomReasoningEfforts, peekCodexRuntimeProcessCache } from "./runtime";
 import { codexAccountNamespaceEntries, isMainCodexAccountTarget } from "./account-namespaces";
 import { MAIN_CODEX_ACCOUNT_ID } from "./main-account";
 import { applyNativeRosterMetadata } from "./catalog/access-programs";
@@ -435,6 +435,10 @@ function prepareCatalog(
     source.runtimeSupport.kind === "available"
       ? supportedCodexReasoningEffortsFromObservedCatalog(source.runtimeSupport.catalog, source.runtimeSupport.version)
       : null,
+    {
+      acceptsCustomEfforts: source.runtimeSupport.kind === "available"
+        && codexVersionAcceptsCustomReasoningEfforts(source.runtimeSupport.version),
+    },
   );
   finalizeAutoReviewModelOverride(mergedModels, catalogModels, config);
   advanceNativeInheritanceTemplate(catalog, mergedModels, shouldUpgradeToUpstreamEntry);

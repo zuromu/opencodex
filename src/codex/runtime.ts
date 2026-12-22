@@ -366,6 +366,14 @@ export function codexVersionSupportsPersistent(version: string | null): boolean 
   return compareCodexVersions(version, "0.177.0") >= 0;
 }
 
+/**
+ * Codex parses any reasoning effort string from 0.138 (`ReasoningEffort::Custom`), even when its
+ * bundled catalog does not list it. Before that the effort enum is closed.
+ */
+export function codexVersionAcceptsCustomReasoningEfforts(version: string | null): boolean {
+  return compareCodexVersions(version, "0.138.0") >= 0;
+}
+
 /** Parse already-observed runtime-selection bytes without consulting the filesystem. */
 export function parsePersistedCodexRuntime(
   bytes: string | Uint8Array,
