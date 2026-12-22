@@ -207,8 +207,9 @@ function isCodeModeHostToken(token: string): boolean {
 
 function isInterpreterToken(token: string): boolean {
   const base = tokenBasename(token);
+  // Vite+ installs Bun as a wrapper around a binary named bun.native.
   return base === "node" || base === "node.exe"
-    || base === "bun" || base === "bun.exe"
+    || base === "bun" || base === "bun.exe" || base === "bun.native" || base === "bun.native.exe"
     || base === "deno" || base === "deno.exe";
 }
 

@@ -458,6 +458,11 @@ describe("Codex app-server process matching (#476)", () => {
       "node /usr/local/bin/codex -c features.code_mode_host=true app-server --listen unix://",
     )).toBe(true);
     expect(isCodexAppServerCommandLine("bun /usr/local/bin/codex app-server")).toBe(true);
+    // Vite+ installs Bun as a wrapper around a binary named bun.native.
+    expect(isCodexAppServerCommandLine("bun.native /usr/local/bin/codex app-server")).toBe(true);
+    expect(isCodexAppServerCommandLine(
+      "/home/me/.local/share/vite-plus/package_manager/bun/1.5.0/bun/bin/bun.native /usr/local/bin/codex app-server",
+    )).toBe(true);
 
     // The interpreter pair only forms when the codex-shaped token is IMMEDIATELY next.
     // `worker.js` is not codex-shaped, so this stays the unrelated process it always was.
@@ -774,6 +779,7 @@ describe("Codex session process matching (#2811)", () => {
   test("matches the npm wrapper pair and the shim backup sessions", () => {
     expect(isCodexSessionCommandLine("node /usr/local/bin/codex")).toBe(true);
     expect(isCodexSessionCommandLine("bun /usr/local/bin/codex exec hi")).toBe(true);
+    expect(isCodexSessionCommandLine("bun.native /usr/local/bin/codex exec hi")).toBe(true);
     expect(isCodexSessionCommandLine("/home/ubuntu/.local/bin/codex.opencodex-real")).toBe(true);
     // A snapshot that reports the executable separately still identifies the session.
     expect(isCodexSessionCommandLine("codex resume --last", "/usr/local/bin/codex")).toBe(true);

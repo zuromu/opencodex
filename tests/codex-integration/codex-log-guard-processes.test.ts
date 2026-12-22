@@ -13,6 +13,9 @@ describe("Codex Log Guard process gate", () => {
     expect(isCodexWriterCommandLine("/opt/codex-x86_64-unknown-linux-musl exec")).toBe(true);
     expect(isCodexWriterCommandLine("codex-code-mode-host")).toBe(true);
     expect(isCodexWriterCommandLine("node /opt/codex-code-mode-host")).toBe(true);
+    // Vite+ installs Bun as a wrapper around a binary named bun.native.
+    expect(isCodexWriterCommandLine("bun.native /opt/codex-code-mode-host")).toBe(true);
+    expect(isCodexWriterCommandLine("notbun.native /opt/codex-code-mode-host")).toBe(false);
     expect(isCodexWriterCommandLine("/opt/Example Tools/codex exec --json", "/opt/Example Tools/codex")).toBe(true);
     expect(isCodexWriterCommandLine("node /opt/Example Tools/codex-code-mode-host")).toBe(false);
     expect(isCodexWriterCommandLine("node worker.js codex exec")).toBe(false);

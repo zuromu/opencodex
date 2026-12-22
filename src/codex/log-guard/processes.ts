@@ -43,8 +43,9 @@ function isCodeModeHostExecutable(token: string): boolean {
 
 function isInterpreterExecutable(token: string): boolean {
   const base = basename(token);
+  // Vite+ installs Bun as a wrapper around a binary named bun.native.
   return base === "node" || base === "node.exe"
-    || base === "bun" || base === "bun.exe"
+    || base === "bun" || base === "bun.exe" || base === "bun.native" || base === "bun.native.exe"
     || base === "deno" || base === "deno.exe";
 }
 
