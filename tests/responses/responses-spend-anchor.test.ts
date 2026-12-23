@@ -1,4 +1,5 @@
 import { handleClaudeMessages } from "../../src/server/claude-messages";
+import { handleChatCompletions } from "../../src/server/chat-completions";
 import { expect, spyOn, test } from "bun:test";
 import { createSpendReservationLedger, DEFAULT_SPEND_RESERVATION_POLICY } from "../../src/lib/spend-reservation-ledger";
 import { createRequestExecutionBudget, deriveRequestExecutionBudget, CODEX_TEXT_GUARDED_BUDGET_POLICY, createPhysicalSendReporter } from "../../src/lib/request-execution-budget";
@@ -679,9 +680,9 @@ for (const adapter of ["azure", "azure-openai"] as const) {
 }
 
 
-describe("a Claude Messages max_tokens below the OpenAI minimum (#10161)", () => {
+describe("a translated output limit below the OpenAI minimum (#10161, #10174)", () => {
   const OPENAI = "https://api.openai.com/v1";
-  const send = async (inbound: "messages" | "translated" | "responses", cap: number | undefined, options: { baseUrl?: string; combo?: boolean; ceiling?: number } = {}) => {
+  const send = async (inbound: "messages" | "chat" | "translated" | "responses", cap: number | undefined, options: { baseUrl?: string; combo?: boolean; ceiling?: number; field?: "max_tokens" | "max_completion_tokens" } = {}) => {
     let result: { status: number; caps: unknown[]; outputReserved: number | undefined } | undefined;
     await withExecutorHome(async ledger => {
       ledger.reconfigure({ ...DEFAULT_SPEND_RESERVATION_POLICY, pool: { maxTokens: options.ceiling ?? 1_000 } });
@@ -704,9 +705,14 @@ describe("a Claude Messages max_tokens below the OpenAI minimum (#10161)", () =>
       try {
         const response = inbound === "messages"
           ? await handleClaudeMessages(request("/v1/messages", { model, messages: [{ role: "user", content: "." }], ...(cap === undefined ? {} : { max_tokens: cap }) }), config, ctx)
-          : await handleResponses(request("/v1/responses", { model, input: ".", stream: false, ...(cap === undefined ? {} : { max_output_tokens: cap }) }), config, ctx, {
-            sendBudget, translatorBudget, ...(inbound === "translated" ? { inboundWire: "anthropic" as const } : {}),
-          });
+          : inbound === "chat"
+            ? await handleChatCompletions(request("/v1/chat/completions", {
+              model, messages: [{ role: "user", content: "." }], stream: false,
+              ...(cap === undefined ? {} : { [options.field ?? "max_tokens"]: cap }),
+            }), config, ctx)
+            : await handleResponses(request("/v1/responses", { model, input: ".", stream: false, ...(cap === undefined ? {} : { max_output_tokens: cap }) }), config, ctx, {
+              sendBudget, translatorBudget, ...(inbound === "translated" ? { inboundWire: "anthropic" as const } : {}),
+            });
         await response.text();
         tracker.settle(undefined);
         await ledger.waitForReporterDrain();
@@ -724,6 +730,24 @@ describe("a Claude Messages max_tokens below the OpenAI minimum (#10161)", () =>
 
   test("a Responses client keeps the value that it names itself", async () => {
     expect((await send("responses", 1)).caps).toEqual([1]);
+  });
+
+  for (const combo of [false, true]) {
+    test.each([[1, 16], [15, 16], [16, 16], [64, 64]])("Chat max_tokens %d is sent and reserved as %d (combo=" + combo + ")", async (cap, expected) => {
+      expect(await send("chat", cap, { combo })).toMatchObject({ status: 200, caps: [expected], outputReserved: expected });
+    });
+  }
+
+  test("Chat max_completion_tokens below the minimum is raised too", async () => {
+    expect(await send("chat", 1, { field: "max_completion_tokens" })).toMatchObject({ status: 200, caps: [16], outputReserved: 16 });
+  });
+
+  test("an omitted Chat limit stays omitted", async () => {
+    expect((await send("chat", undefined)).caps).toEqual([undefined]);
+  });
+
+  test("a Chat Completions request to another provider keeps the small value", async () => {
+    expect(await send("chat", 1, { baseUrl: "https://executor.example.test/v1" })).toMatchObject({ caps: [1], outputReserved: 1 });
   });
 
   test("an omitted limit stays omitted", async () => {
