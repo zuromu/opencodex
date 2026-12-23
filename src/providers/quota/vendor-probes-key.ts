@@ -1055,8 +1055,28 @@ async function fetchVeniceQuota(provider: string, config: OcxProviderConfig): Pr
 }
 
 /**
+ * A Synthetic request-counter lane (`{ limit, requests, renewsAt }`): the consumed
+ * share is requests/limit. A zero, negative or missing limit is not a percentage
+ * and must not hide a sibling window, so it yields no lane instead of a
+ * fabricated 100%.
+ */
+function parseSyntheticCounterWindow(value: unknown): { percent: number; resetAt?: number } | null {
+  const row = asRecord(value);
+  if (!row) return null;
+  const limit = toFiniteNumber(row.limit);
+  const requests = toFiniteNumber(row.requests);
+  if (limit === undefined || limit <= 0 || requests === undefined || requests < 0) return null;
+  const percent = normalizePercent((requests / limit) * 100);
+  if (percent === undefined) return null;
+  const resetAt = normalizeResetAt(row.renewsAt);
+  return { percent, ...(resetAt !== undefined ? { resetAt } : {}) };
+}
+
+/**
  * Synthetic `GET /v2/quotas` — the known quota lanes (rolling 5-hour,
- * weekly token, search-hourly) mapped onto the quota windows.
+ * weekly token, search-hourly) mapped onto the quota windows. Both the
+ * percentage fields and the request-counter payloads (`subscription`,
+ * object-form `search.hourly`, `planWeeklyLimit`) are read.
  */
 async function fetchSyntheticQuota(provider: string, config: OcxProviderConfig): Promise<ProviderQuotaProbeResult> {
   if (!isCanonicalSyntheticBaseUrl(config.baseUrl)) return null;
@@ -1084,18 +1104,39 @@ async function fetchSyntheticQuota(provider: string, config: OcxProviderConfig):
   };
   const fiveHour = percentAt("rollingFiveHourLimit");
   const weekly = percentAt("weeklyTokenLimit");
+  const subscription = parseSyntheticCounterWindow(data?.subscription);
+  const planWeekly = asRecord(data?.planWeeklyLimit);
+  const planWeeklyRemaining = toFiniteNumber(planWeekly?.percentRemaining);
+  // percentRemaining is what is left, so the consumed share is its complement.
+  // nextRegenAt is the next regeneration event, not the full weekly reset, so it is
+  // deliberately not published as weeklyResetAt.
+  const planWeeklyUsed = planWeeklyRemaining === undefined
+    ? undefined
+    : normalizePercent(Math.round((100 - planWeeklyRemaining) * 100) / 100);
   if (fiveHour !== undefined) {
     quota.fiveHourPercent = fiveHour;
+    windows += 1;
+  } else if (subscription) {
+    quota.fiveHourPercent = subscription.percent;
+    if (subscription.resetAt !== undefined) quota.fiveHourResetAt = subscription.resetAt;
     windows += 1;
   }
   if (weekly !== undefined) {
     quota.weeklyPercent = weekly;
     windows += 1;
+  } else if (planWeeklyUsed !== undefined) {
+    quota.weeklyPercent = planWeeklyUsed;
+    windows += 1;
   }
   const search = asRecord(data?.search);
-  const searchHourly = search ? normalizePercent(search.hourly) : undefined;
+  const searchCounter = parseSyntheticCounterWindow(search?.hourly);
+  const searchHourly = searchCounter?.percent ?? (search ? normalizePercent(search.hourly) : undefined);
   if (searchHourly !== undefined) {
-    quota.customWindows = [...(quota.customWindows ?? []), { label: "Search hourly", percent: searchHourly }];
+    quota.customWindows = [...(quota.customWindows ?? []), {
+      label: "Search hourly",
+      percent: searchHourly,
+      ...(searchCounter?.resetAt !== undefined ? { resetAt: searchCounter.resetAt } : {}),
+    }];
     windows += 1;
   }
   const inferenceQuota = { ...quota };

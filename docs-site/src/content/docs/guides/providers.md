@@ -1012,6 +1012,8 @@ Abliteration, or bf16.ai custom provider.
 
 **Venice balances.** Any provider alias using the canonical `https://api.venice.ai/api/v1` endpoint can show separate DIEM and USD balance windows. The DIEM window also shows epoch usage when available. The probe reads `/billing/balance` first and falls back to `/api_keys/rate_limits` if billing fails or does not return a usable balance.
 
+**Synthetic plan quota.** The Synthetic probe reads `/v2/quotas` in both its percentage form and its request-counter form. `subscription` fills the 5-hour window, `planWeeklyLimit.percentRemaining` fills the weekly window (the consumed share is its complement), and object-form `search.hourly` fills the display-only Search hourly window. A lane whose `limit` is missing or not positive is skipped without dropping its siblings, and `nextRegenAt` is a regeneration event, not the weekly reset, so it is not shown as one.
+
 **Anthropic monthly usage.** Usage-based seats such as Enterprise can show a monthly
 extra-usage bar when Anthropic reports enabled extra usage and no plan windows. The reading
 comes without a reset date. The bar clears when Anthropic reports plan windows or confirms that
