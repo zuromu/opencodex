@@ -1680,7 +1680,8 @@ export function keyQuotaReaderForProvider(name: string, provider: OcxProviderCon
   if (name === "moonshot" && isCanonicalMoonshotBaseUrl(provider.baseUrl)) return fetchMoonshotQuota;
   // The canonical-URL guard alone decides eligibility so custom Venice aliases also probe.
   if (isCanonicalVeniceBaseUrl(provider.baseUrl)) return fetchVeniceQuota;
-  if (name === "synthetic" && isCanonicalSyntheticBaseUrl(provider.baseUrl)) return fetchSyntheticQuota;
+  // The canonical-URL guard alone decides eligibility so custom Synthetic aliases also probe.
+  if (isCanonicalSyntheticBaseUrl(provider.baseUrl)) return fetchSyntheticQuota;
   if (name === "deepinfra" && isCanonicalDeepInfraBaseUrl(provider.baseUrl)) return fetchDeepInfraQuota;
   if (name === "neuralwatt" && isCanonicalNeuralwattBaseUrl(provider.baseUrl)) return fetchNeuralwattQuota;
   // Abliteration has no registry preset, so it is usually a custom provider under any name; the

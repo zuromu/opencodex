@@ -1841,32 +1841,33 @@ describe("fetchProviderQuotaReports", () => {
     expect(result.reports[0]?.quota.customWindows?.[0]).toMatchObject({ label: "Search hourly", percent: 12 });
   });
 
-  test("Synthetic quota accepts the preset /openai/v1 base URL", async () => {
-    const seen: string[] = [];
-    globalThis.fetch = (async (input: RequestInfo | URL) => {
-      seen.push(String(input));
+  test.each(["synthetic", "synthetic-go-1"])("Synthetic quota accepts the preset /openai/v1 base URL under the name %s", async name => {
+    const seen: Array<{ url: string; authorization: string | null }> = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      seen.push({ url: String(input), authorization: new Headers(init?.headers).get("authorization") });
       return new Response(JSON.stringify({
         data: { rollingFiveHourLimit: 10, weeklyTokenLimit: 20 },
       }), { status: 200 });
     }) as typeof fetch;
 
-    const result = await fetchProviderQuotaReports(keyQuotaConfig("synthetic", "https://api.synthetic.new/openai/v1"), true);
+    const result = await fetchProviderQuotaReports(keyQuotaConfig(name, "https://api.synthetic.new/openai/v1"), true);
 
     expect(result.reports).toHaveLength(1);
-    expect(seen[0]).toBe("https://api.synthetic.new/v2/quotas");
+    expect(result.reports[0]).toMatchObject({ provider: name, source: "synthetic:quotas" });
+    expect(seen).toEqual([{ url: "https://api.synthetic.new/v2/quotas", authorization: `Bearer ${name}-secret` }]);
   });
 
-  test("Synthetic quota never sends the key to a non-canonical base URL", async () => {
+  test.each([
+    ["synthetic", "https://attacker.example/v2"],
+    ["synthetic-go-1", "https://api.synthetic.new.attacker.example/v2"],
+  ])("Synthetic quota never sends the key of %s to the non-canonical base URL %s", async (name, baseUrl) => {
     const seen: string[] = [];
     globalThis.fetch = (async (input: RequestInfo | URL) => {
       seen.push(String(input));
       return new Response("unexpected", { status: 500 });
     }) as typeof fetch;
 
-    const result = await fetchProviderQuotaReports(
-      keyQuotaConfig("synthetic", "https://attacker.example/v2"),
-      true,
-    );
+    const result = await fetchProviderQuotaReports(keyQuotaConfig(name, baseUrl), true);
 
     expect(result.reports).toEqual([]);
     expect(seen).toEqual([]);
